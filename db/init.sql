@@ -18,8 +18,8 @@ CREATE TABLE ml_lists (
     slug        text        NOT NULL UNIQUE,
     title       text        NOT NULL,
     audience    text        NOT NULL CHECK (audience IN ('internal', 'public')),
-    -- 問題1（安全でない初期値）：公開範囲を指定せずに作った ML は保管庫が誰でも読める
-    visibility  text        NOT NULL DEFAULT 'public' CHECK (visibility IN ('public', 'members')),
+    -- 層1（安全な初期値）：公開範囲を指定せずに作った ML は参加者だけが読める
+    visibility  text        NOT NULL DEFAULT 'members' CHECK (visibility IN ('public', 'members')),
     join_policy text        NOT NULL DEFAULT 'approval' CHECK (join_policy IN ('open', 'approval')),
     created_at  timestamptz NOT NULL DEFAULT now()
 );
@@ -48,7 +48,7 @@ CREATE TABLE ml_attachments (
     content_text  text    NOT NULL
 );
 
--- 保管庫の閲覧の記録（main では何も書き込まれない）。
+-- 保管庫の閲覧の記録（層4。本文・添付の中身・トークンは入れない）。
 CREATE TABLE archive_access_logs (
     log_id           bigserial   PRIMARY KEY,
     accessed_at      timestamptz NOT NULL DEFAULT now(),
@@ -67,8 +67,8 @@ INSERT INTO lab_accounts (account_id, display_name, email, api_token, is_admin) 
 
 -- list_id は 1＝park-staff、2＝park-board、3＝park-news の順に振られる。
 INSERT INTO ml_lists (slug, title, audience, visibility, join_policy) VALUES
-    -- 問題1（公開設定の誤り）：スタッフ向けの内部 ML なのに、保管庫の公開範囲が public のまま
-    ('park-staff', '公園スタッフ連絡 ML（デモ）', 'internal', 'public',  'approval'),
+    -- 層1（公開設定）：スタッフ向けの内部 ML の保管庫は参加者だけ（members）にする
+    ('park-staff', '公園スタッフ連絡 ML（デモ）', 'internal', 'members', 'approval'),
     ('park-board', '運営会議 ML（デモ）',         'internal', 'members', 'approval'),
     -- 外向けのお知らせ用。保管庫を誰でも読める設定は意図どおり（個人情報は載せない運用）
     ('park-news',  '公開お知らせ ML（デモ）',     'public',   'public',  'approval');

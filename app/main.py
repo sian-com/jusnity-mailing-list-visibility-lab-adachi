@@ -15,10 +15,11 @@ from fastapi.responses import HTMLResponse
 
 DATABASE_URL = os.environ["DATABASE_URL"]
 SERVICE_ID = "jusnity-ml-archive-lab"
-VARIANT = "vulnerable-main"
+VARIANT = "hardened-solution"
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{2,39}$")
 VISIBILITIES = ("public", "members")
 AUDIENCES = ("internal", "public")
+DECISIONS = {401: "denied_unauthenticated", 403: "denied_not_member", 404: "denied_not_found"}
 
 app = FastAPI(title="Demo Mailing List Archive", docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -66,25 +67,55 @@ def load_list(cur, slug: str) -> dict:
 
 
 def check_read_access(cur, ml: dict, account: Optional[dict]) -> None:
-    # 問題1（公開設定）：公開範囲が public の ML は、ログインしていない人にも保管庫を見せる。
-    #   スタッフ向けの内部 ML（park-staff）が public のまま運用されている（db/init.sql）。
+    # 層1（公開設定）：ログインなしで読めるのは、公開範囲を明示的に public にした ML だけ。
+    #   public 以外の値（members や想定外の値）は、参加者だけが読める扱いにする（安全側に倒す）。
     if ml["visibility"] == "public":
         return
     if account is None:
         raise HTTPException(status_code=401, detail="authentication_required")
-    # 問題2（名簿と照らし合わせない）：参加者だけ（members）の ML でも、ログインしているかしか確かめず、
-    #   その ML の参加者名簿（ml_members）に入っているかを見ていない。
-    return
+    # 層2（名簿照合）：その ML の参加者名簿（ml_members）に入っている利用者だけが読める。
+    cur.execute(
+        "SELECT 1 FROM ml_members WHERE list_id = %s AND account_id = %s",
+        (ml["list_id"], account["account_id"]),
+    )
+    if cur.fetchone() is None:
+        raise HTTPException(status_code=403, detail="not_a_list_member")
+
+
+def readable_without_login(cur, ml: dict) -> bool:
+    """ログインしていない人の立場で、保管庫を読めるかを閲覧と同じ判定で確かめる。"""
+    try:
+        check_read_access(cur, ml, None)
+    except HTTPException:
+        return False
+    return True
+
+
+def record_access(actor_id: Optional[int], slug: str, target: str, decision: str, status_code: int) -> None:
+    # 層4（閲覧の記録）：誰が（未ログインは NULL）どの ML の何を読もうとし、許可・拒否のどちらだったか。
+    #   本文・添付の中身・トークンは記録しない。
+    with get_conn() as conn, conn.cursor() as cur:
+        cur.execute(
+            "INSERT INTO archive_access_logs (actor_account_id, list_slug, target_ref, decision, status_code) "
+            "VALUES (%s, %s, %s, %s, %s)",
+            (actor_id, slug[:64], target[:64], decision, status_code),
+        )
 
 
 def serve_archive(slug: str, target: str, authorization: Optional[str], build: Callable):
-    # 問題4（記録なし）：保管庫の閲覧（許可・拒否とも）を archive_access_logs に記録していない。
-    #   公開状態だった間に、ログインしていない人が何を読んだかを後から確かめられない。
-    account = find_account(authorization)
-    with get_conn() as conn, conn.cursor() as cur:
-        ml = load_list(cur, slug)
-        check_read_access(cur, ml, account)
-        return build(cur, ml, account)
+    actor_id = None
+    try:
+        account = find_account(authorization)
+        actor_id = account["account_id"] if account else None
+        with get_conn() as conn, conn.cursor() as cur:
+            ml = load_list(cur, slug)
+            check_read_access(cur, ml, account)
+            result = build(cur, ml, account)
+    except HTTPException as exc:
+        record_access(actor_id, slug, target, DECISIONS.get(exc.status_code, "denied_%d" % exc.status_code), exc.status_code)
+        raise
+    record_access(actor_id, slug, target, "allowed", 200)
+    return result
 
 
 def attachments_of_post(cur, post_id: int) -> list:
@@ -159,14 +190,14 @@ def api_posts(slug: str, authorization: Optional[str] = Header(default=None)):
 @app.get("/api/lists/{slug}/posts/{post_id}")
 def api_post(slug: str, post_id: int, authorization: Optional[str] = Header(default=None)):
     def build(cur, ml, account):
-        # 問題2（つづき）：投稿が URL の ML に属するかを確かめていない（投稿番号だけで引いている）。
+        # 層2（つづき）：URL の ML に属する投稿だけを返す（別の ML の投稿は 404）。
         cur.execute(
             """
             SELECT p.post_id, p.subject, p.body, a.display_name AS author, p.posted_at
             FROM ml_posts p JOIN lab_accounts a ON a.account_id = p.author_account_id
-            WHERE p.post_id = %s
+            WHERE p.post_id = %s AND p.list_id = %s
             """,
-            (post_id,),
+            (post_id, ml["list_id"]),
         )
         post = cur.fetchone()
         if not post:
@@ -180,11 +211,14 @@ def api_post(slug: str, post_id: int, authorization: Optional[str] = Header(defa
 @app.get("/api/lists/{slug}/attachments/{attachment_id}")
 def api_attachment(slug: str, attachment_id: int, authorization: Optional[str] = Header(default=None)):
     def build(cur, ml, account):
-        # 問題2（つづき）：添付が URL の ML の投稿に付いたものかを確かめていない。
-        #   公開の ML の URL に、内部 ML の添付の番号を付けると中身が返る。
+        # 層2（つづき）：URL の ML の投稿に付いた添付だけを返す（別の ML の添付は 404）。
         cur.execute(
-            "SELECT attachment_id, file_name, content_type, content_text FROM ml_attachments WHERE attachment_id = %s",
-            (attachment_id,),
+            """
+            SELECT a.attachment_id, a.file_name, a.content_type, a.content_text
+            FROM ml_attachments a JOIN ml_posts p ON p.post_id = a.post_id
+            WHERE a.attachment_id = %s AND p.list_id = %s
+            """,
+            (attachment_id, ml["list_id"]),
         )
         att = cur.fetchone()
         if not att:
@@ -222,23 +256,18 @@ def admin_create_list(payload: dict = Body(...), authorization: Optional[str] = 
         raise HTTPException(status_code=422, detail="invalid_title")
     if audience not in AUDIENCES:
         raise HTTPException(status_code=422, detail="invalid_audience")
-    if visibility is not None and visibility not in VISIBILITIES:
+    if visibility is None:
+        # 層1（安全な初期値）：公開範囲を指定しなければ参加者だけ（members）で作る。DB の既定値も members。
+        visibility = "members"
+    if visibility not in VISIBILITIES:
         raise HTTPException(status_code=422, detail="invalid_visibility")
     try:
         with get_conn() as conn, conn.cursor() as cur:
-            if visibility is None:
-                # 問題1（つづき）：公開範囲を指定しないと DB の既定値（public）のまま作られる。
-                cur.execute(
-                    "INSERT INTO ml_lists (slug, title, audience) VALUES (%s, %s, %s) "
-                    "RETURNING slug, title, audience, visibility, join_policy",
-                    (slug, title, audience),
-                )
-            else:
-                cur.execute(
-                    "INSERT INTO ml_lists (slug, title, audience, visibility) VALUES (%s, %s, %s, %s) "
-                    "RETURNING slug, title, audience, visibility, join_policy",
-                    (slug, title, audience, visibility),
-                )
+            cur.execute(
+                "INSERT INTO ml_lists (slug, title, audience, visibility) VALUES (%s, %s, %s, %s) "
+                "RETURNING slug, title, audience, visibility, join_policy",
+                (slug, title, audience, visibility),
+            )
             return cur.fetchone()
     except psycopg.errors.UniqueViolation:
         raise HTTPException(status_code=409, detail="slug_already_exists")
@@ -253,8 +282,14 @@ def config_audit(authorization: Optional[str] = Header(default=None)):
         cur.execute("SELECT list_id, slug, audience, visibility, join_policy FROM ml_lists ORDER BY list_id")
         lists = cur.fetchall()
         for ml in lists:
-            # 問題3（点検項目の抜け）：点検するのは「内部 ML が誰でも参加登録できる設定になっていないか」だけ。
-            #   保管庫を誰が読めるか（公開範囲）は点検項目に入っておらず、公開のままでも findings は空になる。
             if ml["audience"] == "internal" and ml["join_policy"] == "open":
                 findings.append({"slug": ml["slug"], "check": "internal_list_open_join"})
+            # 層3（設定点検）：内部 ML の保管庫を、ログインしていない人の立場で読めないかを
+            #   閲覧と同じ判定（check_read_access）で確かめる。設定値の文字列ではなく実際の判定を見る。
+            if ml["audience"] == "internal" and readable_without_login(cur, ml):
+                findings.append({
+                    "slug": ml["slug"],
+                    "check": "internal_archive_readable_without_login",
+                    "visibility": ml["visibility"],
+                })
     return {"checked_lists": len(lists), "findings": findings}
