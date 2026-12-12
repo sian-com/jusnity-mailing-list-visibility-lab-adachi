@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # solution（多層修正済み）で4つの層がそれぞれ直っていること、正常な利用が壊れていないことを確かめる。
-# 各層は別々に確かめる（どの層の修正を1つ戻しても、その層の検査で終了コード 1 になる）。
+# 各層は別々に確かめる（層ごとの主な修正を1つ戻すと、その層の検査で終了コード 1 になる。
+#   作成 API の初期値だけを戻した場合は DB の既定値 members が補うため検知しない）。
 # 最後に ALL FIXED VERIFICATION CHECKS PASSED を出す。
 set -euo pipefail
 
@@ -277,8 +278,10 @@ for m in ALL_PII + ["tok_", "収穫体験"]:
 probe_code = r'''
 import json, os, psycopg
 out = {}
-with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
+# 権限が広すぎた場合でも記録を書き換えないよう、各文をトランザクションの中で試し、必ず ROLLBACK する。
+with psycopg.connect(os.environ["DATABASE_URL"], autocommit=False) as conn:
     out["is_super"] = conn.execute("SELECT usesuper FROM pg_user WHERE usename = current_user").fetchone()[0]
+    conn.rollback()
     for name, q in (("select_log", "SELECT count(*) FROM archive_access_logs"),
                     ("update_log", "UPDATE archive_access_logs SET decision = 'allowed'"),
                     ("delete_log", "DELETE FROM archive_access_logs")):
@@ -287,6 +290,8 @@ with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
             out[name] = "succeeded"
         except psycopg.Error as e:
             out[name] = e.sqlstate
+        finally:
+            conn.rollback()
 print(json.dumps(out))
 '''
 p = subprocess.run(["docker", "compose", "exec", "-T", "api", "python3", "-c", probe_code],
