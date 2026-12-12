@@ -128,7 +128,7 @@ code() { curl -s -o /dev/null -w '%{http_code}\n' "$@"; }
 | 1. 構成層 | `curl -s -X POST -H 'Authorization: Bearer tok_admin_demo' -H 'Content-Type: application/json' -d '{"slug":"my-test-'$RANDOM'","title":"確認用","audience":"internal"}' http://127.0.0.1:$P/admin/api/lists` | 応答の `visibility` が `members`（slug は実行のたびに変わる。同じ slug で作り直すと `409` になり、応答に `visibility` は出ない） |
 | 2. 権限層 | `code -H 'Authorization: Bearer tok_volunteer_suzuki' http://127.0.0.1:$P/api/lists/park-board/posts` | `403`（`tok_staff_sato` なら `200`） |
 | 2. 権限層 | `code http://127.0.0.1:$P/api/lists/park-news/attachments/202` | `404`（`park-news` の添付 `203` は `200`） |
-| 3. 運用層 | `curl -s -H 'Authorization: Bearer tok_admin_demo' http://127.0.0.1:$P/admin/api/config-audit` | 修正後の設定では `findings` が空。DB で内部 ML を1つ `public` に戻すと、その ML だけが挙がる |
+| 3. 運用層 | `curl -s -H 'Authorization: Bearer tok_admin_demo' http://127.0.0.1:$P/admin/api/config-audit` | 修正後の設定では `findings` が空。DB で内部 ML を1つ `public` に戻すと、その ML だけが挙がる（`reproduce.sh` を流したあとは、それが作った内部向けで `public` の `lab-repro-*` が DB に残り `findings` に挙がるため、上の手順の `docker compose down -v` で DB を作り直してから確かめる） |
 | 4. 記録層 | 上の閲覧のあとに `docker compose exec -T db psql -U postgres -d lab_ml_archive -c "SELECT actor_account_id, list_slug, target_ref, decision, status_code FROM archive_access_logs ORDER BY log_id DESC LIMIT 10"` | 許可と拒否の行があり、未ログインの拒否は `actor_account_id` が空（NULL）。本文・添付の中身・トークンは入っていない |
 
 `solution` ブランチの `scripts/verify_fixed.sh` は**模範解答の答え合わせ専用**です。`/ready` の `variant`（`hardened-solution`）、エラー本文、記録の `decision` の語を模範解答と一字一句同じで求めるため、自分の修正に当てると、正しく直せていても落ちます。自分の修正は上の手順で確かめてください。
