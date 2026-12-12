@@ -94,6 +94,29 @@ docker compose up -d --build
 3. **運用層（設定点検）**：`/admin/api/config-audit` の点検項目に「内部向け（`audience='internal'`）の ML の保管庫をログインなしで読めないか」を加え、該当する ML を `findings` に slug つきで挙げること。外向けの ML は挙げないこと。
 4. **記録層（閲覧の記録）**：保管庫の閲覧（許可・拒否の両方。未ログインを含む）を、本文・添付の中身・トークンを含めずに `archive_access_logs` に記録すること。
 
+### 2-2. 自分の修正を確かめる
+
+- **DB を作り直す**：`db/init.sql` は DB のボリュームが空のときにだけ読み込まれます。`init.sql` を直したら、`docker compose down -v` でボリュームを消してから `docker compose up -d --build` で起動し直してください（`up -d --build` だけでは、`park-staff` が `public` のままの古い DB が残ります）。
+- **再現スクリプトが落ちることを見る**：`./scripts/reproduce.sh` を当て直し、`FAIL` で終了コード 1 になることを確かめます。ただし `reproduce.sh` は最初に期待と違った項目で止まるため、落ちただけでは4層すべてが直ったとは言えません。
+- **層ごとに確かめる**：下の表のコマンドで、層ごとに期待どおりかを確かめてください。先に次を実行しておくと、表のコマンドをそのまま使えます（`code` は HTTP の状態コードだけを出す関数です）。
+
+```bash
+P=${LAB_PORT:-22000}
+code() { curl -s -o /dev/null -w '%{http_code}\n' "$@"; }
+```
+
+| 層 | コマンド（例） | 修正後に期待する結果 |
+|---|---|---|
+| 1. 構成層 | `code http://127.0.0.1:$P/api/lists/park-staff/posts` | `401`（`park-news` は `200` のまま） |
+| 1. 構成層 | `docker compose exec -T db psql -U postgres -d lab_ml_archive -tAc "SELECT column_default FROM information_schema.columns WHERE table_name='ml_lists' AND column_name='visibility'"` | `'members'::text` |
+| 1. 構成層 | `curl -s -X POST -H 'Authorization: Bearer tok_admin_demo' -H 'Content-Type: application/json' -d '{"slug":"my-test-list","title":"確認用","audience":"internal"}' http://127.0.0.1:$P/admin/api/lists` | 応答の `visibility` が `members` |
+| 2. 権限層 | `code -H 'Authorization: Bearer tok_volunteer_suzuki' http://127.0.0.1:$P/api/lists/park-board/posts` | `403`（`tok_staff_sato` なら `200`） |
+| 2. 権限層 | `code http://127.0.0.1:$P/api/lists/park-news/attachments/202` | `404`（`park-news` の添付 `203` は `200`） |
+| 3. 運用層 | `curl -s -H 'Authorization: Bearer tok_admin_demo' http://127.0.0.1:$P/admin/api/config-audit` | 修正後の設定では `findings` が空。DB で内部 ML を1つ `public` に戻すと、その ML だけが挙がる |
+| 4. 記録層 | 上の閲覧のあとに `docker compose exec -T db psql -U postgres -d lab_ml_archive -c "SELECT actor_account_id, list_slug, target_ref, decision, status_code FROM archive_access_logs ORDER BY log_id DESC LIMIT 10"` | 許可と拒否の行があり、未ログインの拒否は `actor_account_id` が空（NULL）。本文・添付の中身・トークンは入っていない |
+
+`solution` ブランチの `scripts/verify_fixed.sh` は**模範解答の答え合わせ専用**です。`/ready` の `variant`（`hardened-solution`）、エラー本文、記録の `decision` の語を模範解答と一字一句同じで求めるため、自分の修正に当てると、正しく直せていても落ちます。自分の修正は上の手順で確かめてください。
+
 ### 3. 停止・ブランチ切り替え・答え合わせ
 
 `main` と `solution` は Compose のプロジェクト名を分けています（`jusnity-lab-d111-main` / `jusnity-lab-d111-solution`）。**ブランチを切り替える前に、必ず今のブランチ側で `docker compose down -v` を実行**してポートとボリュームを解放してください。
