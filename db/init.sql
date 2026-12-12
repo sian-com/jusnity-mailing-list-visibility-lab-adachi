@@ -96,7 +96,7 @@ INSERT INTO ml_attachments (attachment_id, post_id, file_name, content_type, con
     (201, 102, 'event_photo_demo.jpg', 'image/jpeg',
      '[架空の画像データ] 顔が判別できる参加者の集合写真（渡辺 健太 さん ほか）'),
     (202, 103, 'intern_roster_demo.csv', 'text/csv',
-     '氏名,電話,メール\n中村 彩,090-0000-0022,aya.nakamura@example.invalid'),
+     E'氏名,電話,メール\n中村 彩,090-0000-0022,aya.nakamura@example.invalid'),
     (203, 104, 'news_flyer_demo.pdf', 'application/pdf',
      '[架空のチラシ] 9月の収穫体験のお知らせ');
 
