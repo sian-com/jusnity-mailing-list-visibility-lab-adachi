@@ -62,8 +62,8 @@
 
 | 層 | `main` の問題 | `solution` の修正 | `verify_fixed.sh` で確かめること |
 |---|---|---|---|
-| 1. 構成層（公開設定） | 内部 ML `park-staff` の保管庫が `public`。新しい ML の初期値も `public` | `park-staff` を `members` に。`ml_lists.visibility` の既定値と、公開範囲を指定しない作成 API の初期値を `members` に。想定外の値は参加者だけの扱い（安全側） | 管理 API と DB で `park-staff`・`park-board`＝`members`、`park-news`＝`public`、列の既定値＝`members`、作成 API の初期値＝`members`、未知の値は `422`。未ログインは保管庫の6つの経路で `401`。正常系として `park-news` の一覧・保管庫ページ・添付はログインなしで `200` |
-| 2. 権限層（名簿照合） | `members` の ML でもログインの有無しか見ない。投稿・添付が URL の ML に属するかを見ない | `ml_members` と照らし合わせ、参加者でなければ `403`。投稿・添付は URL の ML に属するものだけを返し、ほかは `404` | 参加者による5件の閲覧と、外向けの `park-news` を参加者でない利用者が読む1件の計6件が `200`。参加者でない9件（ボランティア・別 ML のスタッフ・管理者）が `403`。別の ML の番号や存在しない ML の8件が `404`。不正なトークンは `401`。拒否の応答に架空の個人情報が含まれない |
+| 1. 構成層（公開設定） | 内部 ML `park-staff` の保管庫が `public`。新しい ML の初期値も `public` | `park-staff` を `members` に。`ml_lists.visibility` の既定値と、公開範囲を指定しない作成 API の初期値を `members` に。想定外の値は参加者だけの扱い（安全側） | 管理 API と DB で `park-staff`・`park-board`＝`members`、`park-news`＝`public`、列の既定値＝`members`、作成 API の初期値＝`members`、未知の値は `422`。未ログインは保管庫の6つの経路で `401`。正常系として `park-news` の一覧・保管庫ページ・投稿1件（`/posts/104`）・添付はログインなしで `200` |
+| 2. 権限層（名簿照合） | `members` の ML でもログインの有無しか見ない。投稿・添付が URL の ML に属するかを見ない | `ml_members` と照らし合わせ、参加者でなければ `403`。投稿・添付は URL の ML に属するものだけを返し、ほかは `404` | 参加者による7件の閲覧（一覧・投稿1件・添付・保管庫ページ。投稿1件は `park-staff` の `101` と `park-board` の `103`）と、外向けの `park-news` を参加者でない利用者が読む1件の計8件が `200`。参加者でない9件（ボランティア・別 ML のスタッフ・管理者）が `403`。別の ML の番号や存在しない ML の8件が `404`。不正なトークンは `401`。拒否の応答に架空の個人情報が含まれない |
 | 3. 運用層（設定点検） | 点検 API が「誰でも参加登録できる設定」しか見ず、保管庫の公開範囲を点検しない | 内部 ML ごとに、閲覧と同じ判定（`check_read_access`）でログインなしに読めるかを確かめ、読めれば `internal_archive_readable_without_login` として挙げる | 点検 API は管理者だけ（未ログイン `401`・一般 `403`）。修正後の設定では `findings` が空。検査のたびに名前を変えた内部 ML を DB で `public` にすると、その ML だけが挙がり、外向けの `park-news` は挙がらない。`members` に戻すと空に戻る |
 | 4. 記録層（閲覧の記録。教材用に足した関連対策） | 閲覧を記録しない | 保管庫の4つの経路の閲覧を、許可・拒否（未ログイン・名簿外・存在しない番号）とも `archive_access_logs` に記録。本文・添付の中身・トークンは記録しない | 7件の閲覧（拒否4件・許可3件）が、利用者・ML・対象・判定・HTTP 状態の順に1対1で記録され、記録に個人情報やトークンが含まれない |
 
@@ -80,7 +80,7 @@
 | 指定管理者が業務で使用している ML の公開設定の誤りにより、50名分の個人情報の漏えいが発覚した。指定管理者が「公園スタッフ向けＭＬに投稿された内容がインターネット上で閲覧可能な状態となっていることを確認」した（区の発表） | 架空の ML 保管庫アプリで、スタッフ向けの内部 ML `park-staff` の保管庫の公開範囲 `visibility` が `public` になっており、ログインしていない人が投稿一覧・本文・添付を読める構成（問題1） |
 | 閲覧可能な状態だった期間は令和3年4月24日から令和8年8月5日まで。内容はメール1,356件。確認された個人情報は50名分（氏名・電話番号・住所・Emailアドレスのいずれか32名、動画内で顔が判別できる3名、写真で顔が判別できる15名） | 架空の投稿4件・添付3件（連絡先、集合写真、実習生名簿を文字で表した架空データ）。件数・期間は再現していない |
 | 公園スタッフ向けの ML の投稿が外部から見えた（区の発表） | 教材として足した関連の論点：`members` の ML でもログインの有無しか見ず参加者名簿と照らし合わせない、投稿・添付が URL の ML に属するかを確かめない構成（問題2）。どの設定項目をどう誤ったかは公表されていない |
-| 2026年8月4日に区の「おしえてメール」への匿名の投稿で判明し、8月5日に設定を変更して外部から閲覧できないようにした。区は ML 利用時のルール作成及びチェック体制の構築などを指定管理者に申し入れ、指定管理者の個人情報管理チェックリストに ML 利用時のチェック項目を追加するとしている | 管理者用の設定点検 API `/admin/api/config-audit` が「誰でも参加登録できる設定」しか点検せず、保管庫の公開範囲が点検項目に入っていない構成（問題3）。約5年間気づかなかった理由は公表されていない |
+| 2026年8月4日に区の「おしえてメール」へ匿名の投稿があり、8月5日に区の担当が確認して指定管理者へ確認を指示し、指定管理者が閲覧可能な状態を確認して、設定を変更して外部から閲覧できないようにした。区は ML 利用時のルール作成及びチェック体制の構築などを指定管理者に申し入れ、指定管理者の個人情報管理チェックリストに ML 利用時のチェック項目を追加するとしている | 管理者用の設定点検 API `/admin/api/config-audit` が「誰でも参加登録できる設定」しか点検せず、保管庫の公開範囲が点検項目に入っていない構成（問題3）。約5年間気づかなかった理由は公表されていない |
 | アクセスの記録の有無、第三者が実際に閲覧したかどうかは公表されていない（区の重要なお知らせは「閲覧された可能性がある個人情報」と書いている） | 教材用に足した関連対策：保管庫の閲覧を `archive_access_logs` に記録しない構成（問題4）。公開状態だった間に外から読まれたかを後で確かめられるようにする演習 |
 | （公表されていない） | 新しく作った ML の公開範囲の初期値が `public`（CWE-1188 の考え方を使った教材用の関連対策。本件で初期設定のままだったかは公表されていない） |
 
@@ -125,7 +125,7 @@ code() { curl -s -o /dev/null -w '%{http_code}\n' "$@"; }
 |---|---|---|
 | 1. 構成層 | `code http://127.0.0.1:$P/api/lists/park-staff/posts` | `401`（`park-news` は `200` のまま） |
 | 1. 構成層 | `docker compose exec -T db psql -U postgres -d lab_ml_archive -tAc "SELECT column_default FROM information_schema.columns WHERE table_name='ml_lists' AND column_name='visibility'"` | `'members'::text` |
-| 1. 構成層 | `curl -s -X POST -H 'Authorization: Bearer tok_admin_demo' -H 'Content-Type: application/json' -d '{"slug":"my-test-list","title":"確認用","audience":"internal"}' http://127.0.0.1:$P/admin/api/lists` | 応答の `visibility` が `members` |
+| 1. 構成層 | `curl -s -X POST -H 'Authorization: Bearer tok_admin_demo' -H 'Content-Type: application/json' -d '{"slug":"my-test-'$RANDOM'","title":"確認用","audience":"internal"}' http://127.0.0.1:$P/admin/api/lists` | 応答の `visibility` が `members`（slug は実行のたびに変わる。同じ slug で作り直すと `409` になり、応答に `visibility` は出ない） |
 | 2. 権限層 | `code -H 'Authorization: Bearer tok_volunteer_suzuki' http://127.0.0.1:$P/api/lists/park-board/posts` | `403`（`tok_staff_sato` なら `200`） |
 | 2. 権限層 | `code http://127.0.0.1:$P/api/lists/park-news/attachments/202` | `404`（`park-news` の添付 `203` は `200`） |
 | 3. 運用層 | `curl -s -H 'Authorization: Bearer tok_admin_demo' http://127.0.0.1:$P/admin/api/config-audit` | 修正後の設定では `findings` が空。DB で内部 ML を1つ `public` に戻すと、その ML だけが挙がる |
@@ -133,10 +133,9 @@ code() { curl -s -o /dev/null -w '%{http_code}\n' "$@"; }
 
 `solution` ブランチの `scripts/verify_fixed.sh` は**模範解答の答え合わせ専用**です。`/ready` の `variant`（`hardened-solution`）、エラー本文、記録の `decision` の語を模範解答と一字一句同じで求めるため、自分の修正に当てると、正しく直せていても落ちます。自分の修正は上の手順で確かめてください。
 
-
 ### 3. 停止・ブランチ切り替え・答え合わせ
 
-`main` と `solution` は Compose のプロジェクト名を分けています（`jusnity-lab-d111-main` / `jusnity-lab-d111-solution`）。**ブランチを切り替える前に、必ず今のブランチ側で `docker compose down -v` を実行**してポートとボリュームを解放してください。
+`main` と `solution` は Compose のプロジェクト名を分けています（`jusnity-lab-d111-main` / `jusnity-lab-d111-solution`）。**ブランチを切り替える前に、必ず今のブランチ側で `docker compose down -v` を実行**してポートとボリュームを解放してください。`main` で修正したファイルが未コミットのままだと、git が `solution` への切り替えを止めます。先に自分のブランチを作ってコミットする（`git switch -c my-fix && git commit -am "my fix"`）か、`git stash` で退避してから切り替えてください。
 
 ```bash
 docker compose down -v
@@ -147,6 +146,8 @@ docker compose down -v
 ```
 
 `verify_fixed.sh` は `/ready` で識別子と `variant`（`hardened-solution`）を確かめてから、上の表の4層を別々に確かめます（層ごとの主な修正を1つ戻すと、その層の検査で落ちます。ただし作成 API の初期値だけを戻した場合は、DB の列の既定値 `members` が補うため、この検査では検知されません）。HTTP の状態・エラー本文・応答の中身・DB の値を1件ずつ比べ、接続できない・`docker compose exec` が失敗した、などの実行エラーも不合格として終了コード 1 で止まります。すべて通ったときだけ `ALL FIXED VERIFICATION CHECKS PASSED` を出します。
+
+[4] の記録層の検査は、検査中に増えた `archive_access_logs` の行を件数・順番まで期待値と完全一致で比べます。`verify_fixed.sh` の実行中にブラウザや `curl` で保管庫を開くと記録の行が増えて落ちるため、実行中はほかの閲覧をしないでください（落ちた場合は、そのまま `./scripts/verify_fixed.sh` を実行し直せば通ります）。
 
 ## 関連リンク（Jusnity）
 

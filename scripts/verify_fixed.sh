@@ -160,10 +160,13 @@ if subjects != ["9月の収穫体験のお知らせ"]:
 st, body = http("GET", "/archive/park-news")
 expect("anon park-news archive page", st, 200, body)
 must_contain("anon park-news archive page", body, ["収穫体験"])
+st, body = http("GET", "/api/lists/park-news/posts/104")
+expect("anon park-news post 104", st, 200, body)
+must_contain("anon park-news post 104", body, ["収穫体験"])
 st, body = http("GET", "/api/lists/park-news/attachments/203")
 expect("anon park-news attachment 203", st, 200, body)
 must_contain("anon park-news attachment 203", body, ["[架空のチラシ]"])
-print("PASS [1]: park-staff/park-board are members-only, new lists default to members (%s), anonymous gets 401 on 6 paths, park-news stays public." % new_slug)
+print("PASS [1]: park-staff/park-board are members-only, new lists default to members (%s), anonymous gets 401 on 6 paths, park-news (list/page/post 104/attachment) stays public." % new_slug)
 
 # ---------------------------------------------------------------------------
 print("=== [2] Layer 2 (roster check): members read their lists, non-members get 403, cross-list ids get 404 ===")
@@ -173,12 +176,18 @@ ids = [p.get("post_id") for p in expect_json("yamada park-staff posts", body).ge
 if ids != [101, 102]:
     fail("yamada park-staff post ids expected [101, 102], got %s" % ids)
 must_contain("yamada park-staff posts", body, ["伊藤 美咲"])
+st, body = http("GET", "/api/lists/park-staff/posts/101", YAMADA)
+expect("yamada park-staff post 101", st, 200, body)
+must_contain("yamada park-staff post 101", body, ["伊藤 美咲"])
 st, body = http("GET", "/api/lists/park-staff/attachments/201", YAMADA)
 expect("yamada park-staff attachment 201", st, 200, body)
 must_contain("yamada park-staff attachment 201", body, ["渡辺 健太"])
 st, body = http("GET", "/api/lists/park-board/posts", SATO)
 expect("sato park-board posts", st, 200, body)
 must_contain("sato park-board posts", body, ["中村 彩"])
+st, body = http("GET", "/api/lists/park-board/posts/103", SATO)
+expect("sato park-board post 103", st, 200, body)
+must_contain("sato park-board post 103", body, ["中村 彩"])
 st, body = http("GET", "/api/lists/park-board/attachments/202", SATO)
 expect("sato park-board attachment 202", st, 200, body)
 must_contain("sato park-board attachment 202", body, ["090-0000-0022"])
@@ -211,7 +220,7 @@ for label, path, tok, detail in (
 ):
     denied(label, "GET", path, tok, 404, detail)
 denied("invalid token", "GET", "/api/lists/park-news/posts", "tok_invalid_" + RUN, 401, "authentication_required")
-print("PASS [2]: 6 member reads OK, 9 non-member reads 403, 8 cross-list/unknown ids 404, invalid token 401.")
+print("PASS [2]: 8 member/public reads OK, 9 non-member reads 403, 8 cross-list/unknown ids 404, invalid token 401.")
 
 # ---------------------------------------------------------------------------
 print("=== [3] Layer 3 (config audit): audit flags an internal list whose archive is readable without login ===")
